@@ -30,7 +30,7 @@ export function Discover({ db, me, chat }) {
     <div className="row g-3">{list.map(u => {
       const count = shared(u).length
       return <div className="col-md-6 col-lg-4" key={u.id}>
-        <div className="panel lift d-flex flex-column">
+        <div className="panel tilt3d d-flex flex-column">
           <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
             <h4 className="mb-0">{u.name}</h4>
             <span className={`badge rounded-pill ${count ? 'match' : 'text-bg-secondary'}`}>{count} shared</span>

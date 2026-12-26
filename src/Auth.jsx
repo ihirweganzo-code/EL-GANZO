@@ -53,8 +53,25 @@ export default function Auth({ onAuth }) {
 
   return <div className="row g-4 align-items-center">
     <div className="col-lg-7">
-      <h1 className="hero">Find your people through the things you love.</h1>
-      <p className="lead">Tap the interests that sound like you, then make an account.</p>
+      <div className="hero-wrap">
+        <div className="hero-copy">
+          <h1 className="hero">Find your people through the things you love.</h1>
+          <p className="lead">Tap the interests that sound like you, then make an account.</p>
+        </div>
+        <div className="cube-scene" aria-hidden="true">
+          <div className="cube-stage">
+            <div className="orbit" />
+            <div className="cube">
+              <span className="cube-face front">K</span>
+              <span className="cube-face back">I</span>
+              <span className="cube-face right">T</span>
+              <span className="cube-face left">M</span>
+              <span className="cube-face top">F</span>
+              <span className="cube-face bottom">G</span>
+            </div>
+          </div>
+        </div>
+      </div>
       <div className="bubbles" role="group" aria-label="Interests">
         {INTERESTS.map((i, n) => <button key={i} type="button" aria-pressed={picked.includes(i)}
           style={{ animationDelay: `${n * -0.7}s` }} className={`bubble ${picked.includes(i) ? 'on' : ''}`}

@@ -42,7 +42,10 @@ export default function App() {
   return <>
     <nav className="navbar navbar-dark top py-2">
       <div className="container flex-wrap gap-2">
-        <span className="navbar-brand brand mb-0">Kindred</span>
+        <span className="navbar-brand brand mb-0">
+          <span className="logo-3d" aria-hidden="true"><i>K</i><i>K</i></span>
+          Kindred
+        </span>
         <div className="d-flex align-items-center gap-2 flex-wrap">
           {me && <span className={`live ${connected ? '' : 'off'}`} title={connected ? 'Real-time updates are connected' : 'Trying to reconnect'}>
             <i aria-hidden="true" />{connected ? 'Live' : 'Reconnecting…'}</span>}
@@ -66,7 +69,7 @@ export default function App() {
          <h2>Choose your plan</h2>
          <p className="text-muted">Demo checkout: no card is needed and no money moves.</p>
          <div className="row g-3">{Object.entries(PLANS).map(([p, price]) => <div className="col-md-4" key={p}>
-           <div className={`panel text-center d-flex flex-column ${me.plan === p ? 'chosen' : ''}`}>
+           <div className={`panel tilt3d text-center d-flex flex-column ${me.plan === p ? 'chosen' : ''}`}>
              <h3>{p}</h3>
              <p className="display-5 mb-1">${price}<small className="fs-6">/month</small></p>
              <p className="text-muted flex-grow-1">{PLAN_COPY[p]}</p>

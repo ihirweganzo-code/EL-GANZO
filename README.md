@@ -20,7 +20,7 @@ npm start   # serves dist/ and the API on http://localhost:3001
 
 | Role  | Email               | Password   |
 |-------|---------------------|------------|
-| Admin | admin@kindred.test  | Admin123!  |
+| Admin | ihirweganzo@gmail.com | ihirwe123 |
 | User  | alice@kindred.test  | User123!   |
 | User  | bob@kindred.test    | User123!   |
 

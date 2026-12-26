@@ -152,7 +152,7 @@ export function seed() {
   const db = readDb()
   if (db.users.length) return
   db.users = [
-    newUser({ name: 'Admin', email: 'admin@kindred.test', password: 'Admin123!', interests: [], extra: { role: 'admin' } }),
+    newUser({ name: 'Admin', email: 'ihirweganzo@gmail.com', password: 'ihirwe123', interests: [], extra: { role: 'admin' } }),
     newUser({ name: 'Alice', email: 'alice@kindred.test', password: 'User123!', interests: ['Music', 'Anime', 'Programming'] }),
     newUser({ name: 'Bob', email: 'bob@kindred.test', password: 'User123!', interests: ['Football', 'Gaming', 'Programming'], extra: { plan: 'Plus' } }),
   ]

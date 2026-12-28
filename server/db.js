@@ -8,8 +8,10 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const DATA_FILE = process.env.DATA_FILE || join(HERE, 'data.json')
 
 export const INTERESTS = ['Football', 'Gaming', 'Technology', 'Music', 'Programming', 'Anime']
-export const PLANS = { Free: 0, Plus: 5, Pro: 12 }
+export const CURRENCY = (process.env.PAYMENT_CURRENCY || 'RWF').toUpperCase()
+export const PLANS = { Free: 0, Plus: 6000, Pro: 15000 }
 export const LIMIT = { Free: 10, Plus: 100, Pro: Infinity }
+export const PAYMENT_STATUSES = ['pending', 'completed', 'failed']
 export const TOKEN_TTL = 7 * 24 * 60 * 60 * 1000
 export const VERIFY_TTL = 24 * 60 * 60 * 1000
 export const RESET_TTL = 60 * 60 * 1000
@@ -17,7 +19,7 @@ export const RESET_TTL = 60 * 60 * 1000
 const scryptAsync = promisify(scrypt)
 const MAX_TOKEN_LENGTH = 256
 
-const empty = () => ({ users: [], msgs: [], tokens: {} })
+const empty = () => ({ users: [], msgs: [], tokens: {}, payments: [] })
 
 function normalizeUser(user) {
   return {
@@ -38,11 +40,35 @@ function normalizeUser(user) {
   }
 }
 
+function normalizePayment(payment) {
+  return {
+    id: String(payment.id),
+    userId: String(payment.userId),
+    plan: Object.hasOwn(PLANS, payment.plan) && payment.plan !== 'Free' ? payment.plan : 'Plus',
+    amount: Number.isFinite(payment.amount) ? payment.amount : 0,
+    currency: typeof payment.currency === 'string' ? payment.currency : CURRENCY,
+    provider: payment.provider === 'airtel' ? 'airtel' : 'mtn',
+    phone: typeof payment.phone === 'string' ? payment.phone : '',
+    providerRef: typeof payment.providerRef === 'string' ? payment.providerRef : '',
+    status: PAYMENT_STATUSES.includes(payment.status) ? payment.status : 'failed',
+    mode: payment.mode === 'live' ? 'live' : 'demo',
+    failureReason: typeof payment.failureReason === 'string' ? payment.failureReason : '',
+    createdAt: Number.isFinite(payment.createdAt) ? payment.createdAt : Date.now(),
+    updatedAt: Number.isFinite(payment.updatedAt) ? payment.updatedAt : Date.now(),
+    completedAt: Number.isFinite(payment.completedAt) ? payment.completedAt : 0,
+  }
+}
+
 function normalizeDb(raw) {
   const db = empty()
   if (!raw || typeof raw !== 'object') return db
   if (Array.isArray(raw.users)) {
     db.users = raw.users.filter(u => u && typeof u === 'object' && typeof u.id === 'string').map(normalizeUser)
+  }
+  if (Array.isArray(raw.payments)) {
+    db.payments = raw.payments
+      .filter(p => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.userId === 'string')
+      .map(normalizePayment)
   }
   if (Array.isArray(raw.msgs)) {
     db.msgs = raw.msgs.filter(m => m && typeof m === 'object'

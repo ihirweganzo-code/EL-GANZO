@@ -187,5 +187,10 @@ export function useApp() {
     await load()
   }, [load])
 
-  return { ready, me, db, connected, loadError, authenticate, logout, setPlan, refresh: load, pushMessage }
+  const setNotifyEmail = useCallback(async notifyEmail => {
+    await api('/me/notifications', { method: 'PATCH', body: { notifyEmail } })
+    await load()
+  }, [load])
+
+  return { ready, me, db, connected, loadError, authenticate, logout, setPlan, setNotifyEmail, refresh: load, pushMessage }
 }

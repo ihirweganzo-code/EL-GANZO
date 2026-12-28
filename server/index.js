@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -7,9 +8,13 @@ import compression from 'compression'
 import express from 'express'
 import { Server } from 'socket.io'
 import {
-  INTERESTS, LIMIT, PLANS, getSession, hashPassword, newToken, newUserAsync, publicUser,
-  readDb, seed, verifyPasswordAsync, writeDb,
+  INTERESTS, LIMIT, PLANS, RESET_TTL, VERIFY_TTL, getSession, hashPassword, hashPasswordAsync,
+  hashToken, newToken, newUserAsync, publicUser, readDb, seed, verifyPasswordAsync, writeDb,
 } from './db.js'
+import {
+  mailConfigured, sendMessageNotificationEmail, sendPasswordResetEmail, sendVerificationEmail,
+  sendWelcomeEmail,
+} from './mailer.js'
 
 const PORT = Number(process.env.PORT) || 3001
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -89,6 +94,7 @@ function rateLimit({ windowMs, max, message }) {
 }
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 100, message: 'Too many attempts. Please wait and try again.' })
 const messageLimiter = rateLimit({ windowMs: 60 * 1000, max: 300, message: 'You are sending messages too quickly. Please slow down.' })
+const emailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many emails requested. Please wait and try again.' })
 
 io.use((socket, next) => {
   const db = readDb()
@@ -110,6 +116,23 @@ function disconnectToken(token) {
   }
 }
 const emitRefresh = () => io.emit('refresh')
+
+const recentNotifications = new Map()
+const NOTIFY_COOLDOWN = 10 * 60 * 1000
+function notifyOfflineRecipient(target, sender, msg) {
+  if (target.notifyEmail === false || !target.email) return
+  const room = io.sockets.adapter.rooms.get('user:' + target.id)
+  if (room && room.size > 0) return
+  const now = Date.now()
+  if (now - (recentNotifications.get(target.id) || 0) < NOTIFY_COOLDOWN) return
+  recentNotifications.set(target.id, now)
+  if (recentNotifications.size > 1000) {
+    for (const [id, at] of recentNotifications) {
+      if (now - at >= NOTIFY_COOLDOWN) recentNotifications.delete(id)
+    }
+  }
+  sendMessageNotificationEmail(target, sender, msg).catch(() => {})
+}
 
 function auth(req, res, next) {
   const db = readDb()
@@ -148,6 +171,9 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req, res) => {
     return res.status(409).json({ error: 'That email is already registered. Log in instead.' })
   }
   const user = await newUserAsync({ name, email, password, interests })
+  const verifyToken = newToken()
+  user.emailTokenHash = hashToken(verifyToken)
+  user.emailTokenAt = Date.now()
 
   const db = readDb()
   if (db.users.some(u => u.email === email)) {
@@ -158,7 +184,116 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req, res) => {
   db.tokens[token] = { userId: user.id, at: Date.now() }
   writeDb(db)
   emitRefresh()
-  res.status(201).json({ token, me: publicUser(user) })
+  const [verification, welcome] = await Promise.all([
+    sendVerificationEmail(user, verifyToken),
+    sendWelcomeEmail(user),
+  ])
+  res.status(201).json({
+    token,
+    me: publicUser(user),
+    verificationSent: Boolean(verification?.ok),
+    mailConfigured,
+    welcomeSent: Boolean(welcome?.ok),
+  })
+}))
+
+app.post('/api/auth/verify-email', authLimiter, (req, res) => {
+  const raw = clean(req.body?.token)
+  if (!raw || raw.length > 256) {
+    return res.status(400).json({ error: 'This verification link is invalid or has expired.' })
+  }
+  const db = readDb()
+  const hash = hashToken(raw)
+  const user = db.users.find(u => u.emailTokenHash && u.emailTokenHash === hash)
+  if (!user || !user.emailTokenAt || Date.now() - user.emailTokenAt > VERIFY_TTL) {
+    return res.status(400).json({ error: 'This verification link is invalid or has expired.' })
+  }
+  user.emailVerified = true
+  user.emailTokenHash = ''
+  user.emailTokenAt = 0
+  writeDb(db)
+  emitRefresh()
+  res.json({ ok: true, me: publicUser(user) })
+})
+
+app.post('/api/auth/resend-verification', emailLimiter, auth, asyncRoute(async (req, res) => {
+  const db = readDb()
+  const user = db.users.find(u => u.id === req.user.id)
+  if (!user) return res.status(401).json({ error: 'Please log in.' })
+  if (user.emailVerified) return res.status(400).json({ error: 'Your email is already verified.' })
+  if (!mailConfigured) {
+    return res.status(503).json({ error: 'Email delivery is not configured. Add RESEND_API_KEY to the server environment.' })
+  }
+  const verifyToken = newToken()
+  user.emailTokenHash = hashToken(verifyToken)
+  user.emailTokenAt = Date.now()
+  writeDb(db)
+  const result = await sendVerificationEmail(user, verifyToken)
+  if (!result.ok) return res.status(502).json({ error: 'Could not send the verification email. Please try again later.' })
+  res.json({ ok: true, message: `Verification email sent to ${user.email}.` })
+}))
+
+app.post('/api/auth/forgot-password', emailLimiter, asyncRoute(async (req, res) => {
+  const email = clean(req.body?.email).toLowerCase().slice(0, 254)
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' })
+  const generic = {
+    ok: true,
+    mailConfigured,
+    message: mailConfigured
+      ? 'If that email is registered, we sent a password reset link. Check your inbox.'
+      : 'Email delivery is not configured yet. Add RESEND_API_KEY on the server to send reset emails.',
+  }
+  const db = readDb()
+  const user = db.users.find(u => u.email === email)
+  if (!user || user.banned) return res.json(generic)
+  if (!mailConfigured) return res.status(503).json({ error: generic.message })
+
+  const resetToken = newToken()
+  user.resetTokenHash = hashToken(resetToken)
+  user.resetTokenAt = Date.now()
+  writeDb(db)
+  const result = await sendPasswordResetEmail(user, resetToken)
+  if (!result.ok) return res.status(502).json({ error: 'Could not send the reset email. Please try again later.' })
+  res.json(generic)
+}))
+
+app.post('/api/auth/reset-password', authLimiter, asyncRoute(async (req, res) => {
+  const raw = clean(req.body?.token)
+  const password = req.body?.password
+  if (!raw || raw.length > 256) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired.' })
+  }
+  if (typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' })
+  }
+  if (password.length > 200) return res.status(400).json({ error: 'Password is too long.' })
+
+  const db = readDb()
+  const hash = hashToken(raw)
+  const user = db.users.find(u => u.resetTokenHash && u.resetTokenHash === hash)
+  if (!user || !user.resetTokenAt || Date.now() - user.resetTokenAt > RESET_TTL) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired.' })
+  }
+  if (user.banned) return res.status(403).json({ error: 'This account is suspended. Contact an admin.' })
+
+  const hashed = await hashPasswordAsync(password)
+  const fresh = readDb()
+  const current = fresh.users.find(u => u.id === user.id)
+  if (!current || current.resetTokenHash !== hash) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired.' })
+  }
+  current.password = hashed
+  current.resetTokenHash = ''
+  current.resetTokenAt = 0
+  for (const [token, session] of Object.entries(fresh.tokens)) {
+    if (session.userId === current.id) delete fresh.tokens[token]
+  }
+  const token = newToken()
+  fresh.tokens[token] = { userId: current.id, at: Date.now() }
+  writeDb(fresh)
+  io.in('user:' + current.id).disconnectSockets(true)
+  emitRefresh()
+  res.json({ token, me: publicUser(current) })
 }))
 
 app.post('/api/auth/login', authLimiter, asyncRoute(async (req, res) => {
@@ -231,6 +366,20 @@ app.patch('/api/me/plan', auth, (req, res) => {
   res.json({ me: publicUser(user) })
 })
 
+app.patch('/api/me/notifications', auth, (req, res) => {
+  const notifyEmail = req.body?.notifyEmail
+  if (typeof notifyEmail !== 'boolean') {
+    return res.status(400).json({ error: 'Provide notifyEmail as true or false.' })
+  }
+  const db = readDb()
+  const user = db.users.find(u => u.id === req.user.id)
+  if (!user) return res.status(401).json({ error: 'Please log in.' })
+  user.notifyEmail = notifyEmail
+  writeDb(db)
+  emitRefresh()
+  res.json({ me: publicUser(user) })
+})
+
 app.post('/api/messages', messageLimiter, auth, (req, res) => {
   const to = clean(req.body?.to)
   const text = clean(req.body?.text)
@@ -251,6 +400,7 @@ app.post('/api/messages', messageLimiter, auth, (req, res) => {
   db.msgs.push(msg)
   writeDb(db)
   io.to('user:' + msg.from).to('user:' + msg.to).emit('message', msg)
+  notifyOfflineRecipient(target, sender, msg)
   res.status(201).json(msg)
 })
 

@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +11,8 @@ export const INTERESTS = ['Football', 'Gaming', 'Technology', 'Music', 'Programm
 export const PLANS = { Free: 0, Plus: 5, Pro: 12 }
 export const LIMIT = { Free: 10, Plus: 100, Pro: Infinity }
 export const TOKEN_TTL = 7 * 24 * 60 * 60 * 1000
+export const VERIFY_TTL = 24 * 60 * 60 * 1000
+export const RESET_TTL = 60 * 60 * 1000
 
 const scryptAsync = promisify(scrypt)
 const MAX_TOKEN_LENGTH = 256
@@ -27,6 +29,12 @@ function normalizeUser(user) {
     role: user.role === 'admin' ? 'admin' : 'user',
     plan: Object.hasOwn(PLANS, user.plan) ? user.plan : 'Free',
     banned: Boolean(user.banned),
+    emailVerified: typeof user.emailVerified === 'boolean' ? user.emailVerified : true,
+    emailTokenHash: typeof user.emailTokenHash === 'string' ? user.emailTokenHash : '',
+    emailTokenAt: Number.isFinite(user.emailTokenAt) ? user.emailTokenAt : 0,
+    resetTokenHash: typeof user.resetTokenHash === 'string' ? user.resetTokenHash : '',
+    resetTokenAt: Number.isFinite(user.resetTokenAt) ? user.resetTokenAt : 0,
+    notifyEmail: user.notifyEmail !== false,
   }
 }
 
@@ -127,6 +135,12 @@ function buildUser({ name, email, password, interests, extra = {} }) {
     role: 'user',
     plan: 'Free',
     banned: false,
+    emailVerified: false,
+    emailTokenHash: '',
+    emailTokenAt: 0,
+    resetTokenHash: '',
+    resetTokenAt: 0,
+    notifyEmail: true,
     ...extra,
   }
 }
@@ -140,7 +154,7 @@ export async function newUserAsync(data) {
 }
 
 export function publicUser(user) {
-  const { password, ...rest } = user
+  const { password, emailTokenHash, emailTokenAt, resetTokenHash, resetTokenAt, ...rest } = user
   return rest
 }
 
@@ -148,13 +162,17 @@ export function newToken() {
   return randomBytes(32).toString('hex')
 }
 
+export function hashToken(token) {
+  return createHash('sha256').update(String(token)).digest('hex')
+}
+
 export function seed() {
   const db = readDb()
   if (db.users.length) return
   db.users = [
-    newUser({ name: 'Admin', email: 'ihirweganzo@gmail.com', password: 'ihirwe123', interests: [], extra: { role: 'admin' } }),
-    newUser({ name: 'Alice', email: 'alice@kindred.test', password: 'User123!', interests: ['Music', 'Anime', 'Programming'] }),
-    newUser({ name: 'Bob', email: 'bob@kindred.test', password: 'User123!', interests: ['Football', 'Gaming', 'Programming'], extra: { plan: 'Plus' } }),
+    newUser({ name: 'Admin', email: 'ihirweganzo@gmail.com', password: 'ihirwe123', interests: [], extra: { role: 'admin', emailVerified: true } }),
+    newUser({ name: 'Alice', email: 'alice@kindred.test', password: 'User123!', interests: ['Music', 'Anime', 'Programming'], extra: { emailVerified: true } }),
+    newUser({ name: 'Bob', email: 'bob@kindred.test', password: 'User123!', interests: ['Football', 'Gaming', 'Programming'], extra: { plan: 'Plus', emailVerified: true } }),
   ]
   writeDb(db)
 }
